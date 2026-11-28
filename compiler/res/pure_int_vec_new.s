@@ -2,9 +2,13 @@
    mmap per object). Kernel rounds every anon mmap up to a page; ~135k tiny AST nodes
    were ~0.5 GiB of page tax. map_bytes=0 marks an arena slot (free skips munmap; push
    promotes to a real mmap when the slot fills). Falls back to a 4KiB mmap if the arena
-   is exhausted. Handle = table index. Inlined at ir_call sites: NO ret. */
+   is exhausted. Handle = table index. Inlined at ir_call sites: NO ret.
+   The AST arena map is probed once. ASTA_READY lives in the HT flag page at
+   HT_BASE+0x800008; later calls still need one HT probe to reach that page,
+   but skip the ASTA FIXED_NOREPLACE syscall. */
 .equ HT_BASE, 0x500000000000
-.equ HT_BYTES, 0x800000
+.equ HT_BYTES, 0x801000
+.equ HT_ASTA_READY, 0x800008
 .equ HT_MAX, 1048575
 .equ ASTA_BASE, 0x540000000000
 .equ ASTA_BYTES, 0x80000000
@@ -36,6 +40,10 @@ pure_int_vec_new:
 .Ltab_ok:
 	movq	$1, (%rax)			/* next handle id = 1 */
 .Ltab_ready:
+	/* HT is mapped; its flag page tells us whether the AST arena is live */
+	movabs	$(HT_BASE + HT_ASTA_READY), %rax
+	cmpq	$1, (%rax)
+	je	.Lasta_ready
 	/* ensure AST arena */
 	movabs	$ASTA_BASE, %rdi
 	movl	$ASTA_BYTES, %esi
@@ -47,7 +55,7 @@ pure_int_vec_new:
 	syscall
 	cmpq	$-4096, %rax
 	jbe	.Lasta_ok
-	jmp	.Lasta_ready
+	jmp	.Lasta_flag
 .Lasta_ok:
 	movabs	$ASTA_BASE, %rax
 	leaq	64(%rax), %rcx			/* bump starts after header */
@@ -55,6 +63,9 @@ pure_int_vec_new:
 	movl	$ASTA_BYTES, %ecx
 	addq	%rax, %rcx
 	movq	%rcx, 8(%rax)			/* end */
+.Lasta_flag:
+	movabs	$(HT_BASE + HT_ASTA_READY), %rax
+	movq	$1, (%rax)
 .Lasta_ready:
 	/* carve slot */
 	movabs	$ASTA_BASE, %r12
