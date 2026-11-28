@@ -1,0 +1,20 @@
+# Diva grammar-as-data spike: integer expressions.
+# Format: docs/grammar-as-data.md
+skip ws
+lex INT digits
+lex PLUS "+"
+lex MINUS "-"
+lex STAR "*"
+lex SLASH "/"
+lex LPAREN "("
+lex RPAREN ")"
+
+start expr
+production expr INT
+production expr LPAREN expr RPAREN
+production expr expr OP expr
+
+operator PLUS left 10 add
+operator MINUS left 10 sub
+operator STAR left 20 mul
+operator SLASH left 20 div
