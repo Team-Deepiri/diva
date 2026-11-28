@@ -1,0 +1,7 @@
+output r
+output z
+const a 2x2 -1 2 -3 4
+const m 2x2 1 2 3 4
+const n 2x2 5 6 7 8
+node Relu a -> r
+node MatMul m n -> z

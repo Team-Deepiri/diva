@@ -2,7 +2,6 @@ import "std/host.diva"
 import "std/io.diva"
 import "std/str.diva"
 import "std/vec.diva"
-import "cell.diva"
 
 func onnx_bad(): int { return 0 - 1000000000 }
 
@@ -26,7 +25,9 @@ func onnx_graph_new(): int {
     int_vec_push(g, int_vec_new())
     int_vec_push(g, int_vec_new())
     int_vec_push(g, str_builder_new())
-    int_vec_push(g, mut_new(0))
+    var errs = int_vec_new()
+    int_vec_push(errs, 0)
+    int_vec_push(g, errs)
     return g
 }
 
@@ -35,7 +36,10 @@ func onnx_nodes(g: int): int { return int_vec_get(g, 1) }
 func onnx_consts(g: int): int { return int_vec_get(g, 2) }
 func onnx_outputs(g: int): int { return int_vec_get(g, 3) }
 func onnx_errors(g: int): int { return int_vec_get(g, 4) }
-func onnx_error_count(g: int): int { return mut_get(int_vec_get(g, 5)) }
+func onnx_error_count(g: int): int {
+    var cell = int_vec_get(g, 5)
+    return int_vec_get(cell, int_vec_len(cell) - 1)
+}
 
 func onnx_error(g: int, line: int, msg: str): int {
     var b = onnx_errors(g)
@@ -48,7 +52,7 @@ func onnx_error(g: int, line: int, msg: str): int {
     }
     str_builder_append(b, msg)
     str_builder_append(b, "\n")
-    mut_set(int_vec_get(g, 5), onnx_error_count(g) + 1)
+    int_vec_push(int_vec_get(g, 5), onnx_error_count(g) + 1)
     return 1
 }
 

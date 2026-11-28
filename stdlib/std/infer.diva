@@ -1,0 +1,283 @@
+import "std/host.diva"
+import "std/io.diva"
+import "std/vec.diva"
+import "std/str.diva"
+import "std/conv.diva"
+import "../../compiler/src/onnx.diva"
+
+func infer_error(msg: str): int {
+    stderr(msg)
+    stderr("\n")
+    return 0
+}
+
+func infer_model_new(graph: int, source: int): int {
+    var model = int_vec_new()
+    int_vec_push(model, graph)
+    int_vec_push(model, source)
+    return model
+}
+
+func infer_model_graph(model: int): int { return int_vec_get(model, 0) }
+func infer_model_source_handle(model: int): int { return int_vec_get(model, 1) }
+func infer_model_source(model: int): str {
+    return str_builder_to_str(int_vec_get(model, 1))
+}
+
+func model_load(path: str): int {
+    if file_size(path) < 0 {
+        infer_error("error: cannot read ONNX text file")
+        return 0
+    }
+    var src = read_file(path)
+    var graph = onnx_graph_new()
+    onnx_parse(src, graph)
+    onnx_validate(src, graph)
+    if onnx_error_count(graph) > 0 {
+        stderr(str_builder_to_str(onnx_errors(graph)))
+        onnx_free(graph)
+        return 0
+    }
+    var source = str_builder_new()
+    if source == 0 {
+        onnx_free(graph)
+        infer_error("error: cannot allocate model source buffer")
+        return 0
+    }
+    str_builder_append(source, src)
+    return infer_model_new(graph, source)
+}
+
+func infer_binding_find(bindings: int, vi: int): int {
+    var n = int_vec_len(bindings) / 2
+    var i = 0
+    while i < n {
+        if int_vec_get(bindings, i * 2) == vi {
+            return int_vec_get(bindings, i * 2 + 1)
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+func infer_bindings_free(bindings: int): int {
+    var n = int_vec_len(bindings) / 2
+    var i = 0
+    while i < n {
+        int_vec_free(int_vec_get(bindings, i * 2 + 1))
+        i = i + 1
+    }
+    int_vec_free(bindings)
+    return 0
+}
+
+func infer_bindings_from_consts(graph: int): int {
+    var values = onnx_values(graph)
+    var consts = onnx_consts(graph)
+    var bindings = int_vec_new()
+    var nv = onnx_value_count(graph)
+    var i = 0
+    while i < nv {
+        if onnx_value_kind(graph, i) == 2 {
+            var base = int_vec_get(values, i * 8 + 4)
+            var count = onnx_value_count_of(graph, i)
+            var tensor = int_vec_new()
+            var j = 0
+            while j < count {
+                int_vec_push(tensor, int_vec_get(consts, base + j))
+                j = j + 1
+            }
+            int_vec_push(bindings, i)
+            int_vec_push(bindings, tensor)
+        }
+        i = i + 1
+    }
+    return bindings
+}
+
+func infer_tensor_binary(a: int, b: int, op: int): int {
+    var out = int_vec_new()
+    var n = int_vec_len(a)
+    var i = 0
+    while i < n {
+        var x = int_vec_get(a, i)
+        var y = int_vec_get(b, i)
+        var z = 0
+        if op == onnx_op_add() { z = x + y }
+        if op == onnx_op_mul() { z = x * y }
+        int_vec_push(out, z)
+        i = i + 1
+    }
+    return out
+}
+
+func infer_tensor_relu(a: int): int {
+    var out = int_vec_new()
+    var n = int_vec_len(a)
+    var i = 0
+    while i < n {
+        var x = int_vec_get(a, i)
+        if x < 0 { x = 0 }
+        int_vec_push(out, x)
+        i = i + 1
+    }
+    return out
+}
+
+func infer_tensor_matmul(graph: int, a_vi: int, b_vi: int, out_vi: int, a: int, b: int): int {
+    var rows = onnx_shape_d0(onnx_value_shape(graph, out_vi))
+    var inner = onnx_shape_d1(onnx_value_shape(graph, a_vi))
+    var cols = onnx_shape_d1(onnx_value_shape(graph, b_vi))
+    var out = int_vec_new()
+    var i = 0
+    while i < rows {
+        var j = 0
+        while j < cols {
+            var sum = 0
+            var p = 0
+            while p < inner {
+                sum = sum + int_vec_get(a, i * inner + p) * int_vec_get(b, p * cols + j)
+                p = p + 1
+            }
+            int_vec_push(out, sum)
+            j = j + 1
+        }
+        i = i + 1
+    }
+    return out
+}
+
+func infer_run_node(graph: int, bindings: int, ni: int): int {
+    var nodes = onnx_nodes(graph)
+    var base = ni * 6
+    var op = int_vec_get(nodes, base)
+    var a = int_vec_get(nodes, base + 1)
+    var b = int_vec_get(nodes, base + 2)
+    var out = int_vec_get(nodes, base + 3)
+    var ta = infer_binding_find(bindings, a)
+    if ta == 0 {
+        infer_error("error: missing tensor for node input")
+        return 1
+    }
+    var tensor = 0
+    if op == onnx_op_relu() {
+        tensor = infer_tensor_relu(ta)
+    } else {
+        var tb = infer_binding_find(bindings, b)
+        if tb == 0 {
+            infer_error("error: missing tensor for node input")
+            return 1
+        }
+        if op == onnx_op_add() {
+            tensor = infer_tensor_binary(ta, tb, op)
+        } else {
+            if op == onnx_op_mul() {
+                tensor = infer_tensor_binary(ta, tb, op)
+            } else {
+                if op == onnx_op_matmul() {
+                    tensor = infer_tensor_matmul(graph, a, b, out, ta, tb)
+                } else {
+                    infer_error("error: unsupported inference op")
+                    return 1
+                }
+            }
+        }
+    }
+    int_vec_push(bindings, out)
+    int_vec_push(bindings, tensor)
+    return 0
+}
+
+func model_run(model: int, inputs: int): int {
+    if model == 0 {
+        infer_error("error: invalid model handle")
+        return 0
+    }
+    if inputs != 0 {
+        infer_error("error: runtime inputs are deferred; model_run supports constant-only graphs")
+        return 0
+    }
+    var graph = infer_model_graph(model)
+    if onnx_has_input(graph) == 1 {
+        infer_error("error: runtime inputs are deferred; model_run supports constant-only graphs")
+        return 0
+    }
+    var bindings = infer_bindings_from_consts(graph)
+    var nn = onnx_node_count(graph)
+    var i = 0
+    while i < nn {
+        if infer_run_node(graph, bindings, i) != 0 {
+            infer_bindings_free(bindings)
+            return 0
+        }
+        i = i + 1
+    }
+    var outputs = int_vec_new()
+    int_vec_push(outputs, bindings)
+    return outputs
+}
+
+func infer_outputs_bindings(outputs: int): int {
+    if outputs == 0 { return 0 }
+    return int_vec_get(outputs, 0)
+}
+
+func model_output_count(model: int): int {
+    if model == 0 { return 0 }
+    return int_vec_len(onnx_outputs(infer_model_graph(model))) / 2
+}
+
+func model_output_name(model: int, index: int): str {
+    var outs = onnx_outputs(infer_model_graph(model))
+    return str_slice(infer_model_source(model), int_vec_get(outs, index * 2), int_vec_get(outs, index * 2 + 1))
+}
+
+func model_output_tensor(model: int, outputs: int, index: int): int {
+    var graph = infer_model_graph(model)
+    var outs = onnx_outputs(graph)
+    var vi = onnx_lookup(infer_model_source(model), onnx_values(graph), int_vec_get(outs, index * 2), int_vec_get(outs, index * 2 + 1))
+    return infer_binding_find(infer_outputs_bindings(outputs), vi)
+}
+
+func model_output_len(model: int, outputs: int, index: int): int {
+    return int_vec_len(model_output_tensor(model, outputs, index))
+}
+
+func model_output_value(model: int, outputs: int, index: int, position: int): int {
+    return int_vec_get(model_output_tensor(model, outputs, index), position)
+}
+
+func model_print_outputs(model: int, outputs: int): int {
+    var n = model_output_count(model)
+    var i = 0
+    while i < n {
+        print_str(model_output_name(model, i))
+        print_str(": ")
+        var m = model_output_len(model, outputs, i)
+        var j = 0
+        while j < m {
+            if j > 0 { print_str(" ") }
+            print_str(int_to_str(model_output_value(model, outputs, i, j)))
+            j = j + 1
+        }
+        print_str("\n")
+        i = i + 1
+    }
+    return 0
+}
+
+func model_free_outputs(outputs: int): int {
+    var bindings = infer_outputs_bindings(outputs)
+    if bindings == 0 { return 0 }
+    infer_bindings_free(bindings)
+    int_vec_free(outputs)
+    return 0
+}
+
+func model_free(model: int): int {
+    if model == 0 { return 0 }
+    onnx_free(infer_model_graph(model))
+    str_builder_free(infer_model_source_handle(model))
+    int_vec_free(model)
+    return 0
+}

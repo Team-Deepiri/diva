@@ -15,7 +15,7 @@ import "ir.diva"
 import "ir_builder.diva"
 import "ir_dump.diva"
 import "mlir_emit.diva"
-import "onnx.diva"
+import "std/infer.diva"
 import "ir_opt.diva"
 import "ir_types.diva"
 import "cfg.diva"
@@ -99,6 +99,7 @@ func cmd_print_usage(): int {
     stderr("  build|ir|opt [--target <triple>] ...   (native: x86_64-linux-gnu)\n")
     stderr("  text <inspect|count|upper|lower|width|lines|words|contains> <file>\n")
     stderr("  onnx-check <file.onnx.txt> | onnx-run <file.onnx.txt> | onnx-mlir <file.onnx.txt>\n")
+    stderr("  infer <file.onnx.txt> [--print]  (pure-Diva inference runtime)\n")
     stderr("Environment: DI_STDLIB_DIR (stdlib search path)\n")
     stderr("  DIVA_WATCH_MAX_ITERS=N exits after N poll cycles (CI smoke)\n")
     stderr("  diva build --debug-info emits native DWARF v4 line tables (no python3 needed)\n")
@@ -2379,32 +2380,30 @@ func cmd_onnx_check(path: str): int {
     return 0
 }
 
+func cmd_infer_exec(path: str, print_outputs: int): int {
+    var model = model_load(path)
+    if model == 0 {
+        return 1
+    }
+    var outputs = model_run(model, 0)
+    if outputs == 0 {
+        model_free(model)
+        return 1
+    }
+    if print_outputs == 1 {
+        model_print_outputs(model, outputs)
+    }
+    model_free_outputs(outputs)
+    model_free(model)
+    return 0
+}
+
 func cmd_onnx_run(path: str): int {
-    var g = onnx_graph_new()
-    var src = cmd_onnx_load(path, g)
-    if str_len(src) == 0 {
-        onnx_free(g)
-        return 1
-    }
-    if onnx_has_input(g) == 1 {
-        err_line("error: runtime inputs are deferred; onnx-run supports constant-only graphs")
-        onnx_free(g)
-        return 1
-    }
-    var di_src = onnx_emit_diva(src, g)
-    var exe = host_getenv("DIVA_NATIVE_EXE_OUT")
-    if str_len(exe) == 0 {
-        mkdir("build")
-        exe = native_default_exe_out()
-    }
-    var rc = native_compile_and_link(di_src, 0, exe, 0, "", 0)
-    if rc != 0 {
-        onnx_free(g)
-        return rc
-    }
-    var r = host_system(exe)
-    onnx_free(g)
-    return system_exit_code(r)
+    return cmd_infer_exec(path, 1)
+}
+
+func cmd_infer(path: str, print_outputs: int): int {
+    return cmd_infer_exec(path, print_outputs)
 }
 
 func cmd_onnx_mlir(path: str): int {
@@ -2588,6 +2587,26 @@ func main(): int {
         if str_eq(sub_hold, "current") == 1 { return target_current() }
         err_line("usage: diva target <list|current>")
         return 1
+    }
+
+    if str_eq(a1, "infer") == 1 {
+        if host_argc() < 3 {
+            err_line("usage: diva infer <file.onnx.txt> [--print]")
+            return 1
+        }
+        var print_outputs = 0
+        var i = 3
+        while i < host_argc() {
+            var flag = host_argv(i)
+            if str_eq(flag, "--print") == 1 {
+                print_outputs = 1
+            } else {
+                err_line("usage: diva infer <file.onnx.txt> [--print]")
+                return 1
+            }
+            i = i + 1
+        }
+        return cmd_infer(host_argv(2), print_outputs)
     }
 
     if str_eq(a1, "onnx-check") == 1 {
