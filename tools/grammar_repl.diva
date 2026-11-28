@@ -1,0 +1,593 @@
+import "std/host.diva"
+import "std/io.diva"
+import "std/mem.diva"
+import "std/str.diva"
+import "std/conv.diva"
+
+var g_grammar: str = ""
+var g_input: str = ""
+var g_error: str = ""
+var g_failed: int = 0
+var g_skip_ws: int = 0
+
+var g_lex_start: int = 0
+var g_lex_pat: int = 0
+var g_lex_lit: int = 0
+
+var g_op_tok: int = 0
+var g_op_prec: int = 0
+var g_op_assoc: int = 0
+var g_op_label: int = 0
+
+var g_start_start: int = 0
+var g_start_len: int = 0
+var g_prod_int: int = 0
+var g_prod_paren: int = 0
+var g_prod_infix: int = 0
+var g_int_token: int = 0 - 1
+var g_lparen_token: int = 0 - 1
+var g_rparen_token: int = 0 - 1
+
+var g_tok_kind: int = 0
+var g_tok_start: int = 0
+var g_tok_len: int = 0
+var g_pos: int = 0
+
+var g_ast_kind: int = 0
+var g_ast_value: int = 0
+var g_ast_label_start: int = 0
+var g_ast_label_len: int = 0
+var g_ast_left: int = 0
+var g_ast_right: int = 0
+
+func is_space_byte(c: int): int {
+    if c == 32 { return 1 }
+    if c == 9 { return 1 }
+    if c == 10 { return 1 }
+    if c == 13 { return 1 }
+    return 0
+}
+
+func is_name_start(c: int): int {
+    if c == 95 { return 1 }
+    if (c >= 65) & (c <= 90) { return 1 }
+    if (c >= 97) & (c <= 122) { return 1 }
+    return 0
+}
+
+func is_name_cont(c: int): int {
+    if is_name_start(c) == 1 { return 1 }
+    if (c >= 48) & (c <= 57) { return 1 }
+    return 0
+}
+
+func scan_digits(src: str, n: int, i: int): int {
+    var j = i
+    while (j < n) & ((str_byte(src, j) >= 48) & (str_byte(src, j) <= 57)) {
+        j = j + 1
+    }
+    return j - i
+}
+
+func match_literal_at(src: str, n: int, i: int, ls: int, ll: int): int {
+    if ll <= 0 { return 0 }
+    if (i + ll) > n { return 0 }
+    var j = 0
+    while j < ll {
+        if str_byte(src, i + j) != str_byte(g_grammar, ls + j) { return 0 }
+        j = j + 1
+    }
+    return ll
+}
+
+func split_line(line: str, base: int): int {
+    var h = int_buf_new()
+    var n = str_len(line)
+    var i = 0
+    var done = 0
+    while (i < n) & (done == 0) {
+        var c = str_byte(line, i)
+        if is_space_byte(c) == 1 {
+            i = i + 1
+        } else {
+            if c == 35 {
+                done = 1
+            } else {
+                var start = i
+                var len = 0
+                if c == 34 {
+                    start = i + 1
+                    i = i + 1
+                    var qdone = 0
+                    while (i < n) & (qdone == 0) {
+                        if str_byte(line, i) == 34 {
+                            qdone = 1
+                        } else {
+                            i = i + 1
+                        }
+                    }
+                    len = i - start
+                    if i < n { i = i + 1 }
+                } else {
+                    var wdone = 0
+                    while (i < n) & (wdone == 0) {
+                        var d = str_byte(line, i)
+                        if (is_space_byte(d) == 1) | (d == 35) {
+                            wdone = 1
+                        } else {
+                            i = i + 1
+                        }
+                    }
+                    len = i - start
+                }
+                int_buf_push(h, base + start)
+                int_buf_push(h, len)
+            }
+        }
+    }
+    return h
+}
+
+func word_count(h: int): int {
+    return int_buf_len(h) / 2
+}
+
+func word_start(h: int, i: int): int {
+    return int_buf_get(h, i * 2)
+}
+
+func word_len(h: int, i: int): int {
+    return int_buf_get(h, i * 2 + 1)
+}
+
+func word_text(h: int, i: int): str {
+    return str_slice(g_grammar, word_start(h, i), word_len(h, i))
+}
+
+func word_is(h: int, i: int, s: str): int {
+    return str_eq(word_text(h, i), s)
+}
+
+func word_is_start(h: int, i: int): int {
+    return str_eq(word_text(h, i), str_slice(g_grammar, g_start_start, g_start_len))
+}
+
+func word_pair_is_start(h: int, a: int, b: int): int {
+    if word_is_start(h, a) == 0 { return 0 }
+    return word_is_start(h, b)
+}
+
+func token_id_at(start: int, len: int): int {
+    var name = str_slice(g_grammar, start, len)
+    var i = 0
+    var n = int_buf_len(g_lex_pat)
+    while i < n {
+        var s = int_buf_get(g_lex_start, i * 2)
+        var l = int_buf_get(g_lex_start, i * 2 + 1)
+        if str_eq(str_slice(g_grammar, s, l), name) == 1 { return i }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+func parse_line(line: str, base: int): int {
+    var w = split_line(line, base)
+    var c = word_count(w)
+    if c == 0 {
+        int_buf_free(w)
+        return 1
+    }
+    var ok = 1
+    if word_is(w, 0, "skip") == 1 {
+        if (c == 2) & (word_is(w, 1, "ws") == 1) {
+            g_skip_ws = 1
+        } else {
+            ok = 0
+        }
+    } else {
+        if word_is(w, 0, "lex") == 1 {
+            if c == 3 {
+                int_buf_push(g_lex_start, word_start(w, 1))
+                int_buf_push(g_lex_start, word_len(w, 1))
+                if word_is(w, 2, "digits") == 1 {
+                    int_buf_push(g_lex_pat, 1)
+                    int_buf_push(g_lex_lit, 0)
+                    int_buf_push(g_lex_lit, 0)
+                } else {
+                    if word_len(w, 2) <= 0 {
+                        ok = 0
+                    } else {
+                        int_buf_push(g_lex_pat, 2)
+                        int_buf_push(g_lex_lit, word_start(w, 2))
+                        int_buf_push(g_lex_lit, word_len(w, 2))
+                    }
+                }
+            } else {
+                ok = 0
+            }
+        } else {
+            if word_is(w, 0, "start") == 1 {
+                if c == 2 {
+                    g_start_start = word_start(w, 1)
+                    g_start_len = word_len(w, 1)
+                } else {
+                    ok = 0
+                }
+            } else {
+                if word_is(w, 0, "production") == 1 {
+                    if c == 3 {
+                        if (word_is_start(w, 1) == 1) & (word_len(w, 2) > 0) {
+                            g_prod_int = 1
+                            g_int_token = token_id_at(word_start(w, 2), word_len(w, 2))
+                            if g_int_token < 0 { ok = 0 }
+                        } else {
+                            ok = 0
+                        }
+                    } else {
+                        if c == 5 {
+                            if word_is(w, 3, "OP") == 1 {
+                                if word_pair_is_start(w, 1, 2) == 1 {
+                                    if word_is_start(w, 4) == 1 {
+                                        g_prod_infix = 1
+                                    } else {
+                                        ok = 0
+                                    }
+                                } else {
+                                    ok = 0
+                                }
+                            } else {
+                                if (word_is_start(w, 1) == 1) & (word_is_start(w, 3) == 1) {
+                                    var lp = token_id_at(word_start(w, 2), word_len(w, 2))
+                                    var rp = token_id_at(word_start(w, 4), word_len(w, 4))
+                                    if (lp >= 0) & (rp >= 0) {
+                                        g_prod_paren = 1
+                                        g_lparen_token = lp
+                                        g_rparen_token = rp
+                                    } else {
+                                        ok = 0
+                                    }
+                                } else {
+                                    ok = 0
+                                }
+                            }
+                        } else {
+                            ok = 0
+                        }
+                    }
+                } else {
+                    if word_is(w, 0, "operator") == 1 {
+                        if c == 5 {
+                            var tid = token_id_at(word_start(w, 1), word_len(w, 1))
+                            if tid < 0 {
+                                ok = 0
+                            } else {
+                                var assoc = 0
+                                if word_is(w, 2, "left") == 1 {
+                                    assoc = 0
+                                } else {
+                                    if word_is(w, 2, "right") == 1 {
+                                        assoc = 1
+                                    } else {
+                                        ok = 0
+                                    }
+                                }
+                                var prec = str_to_int(word_text(w, 3))
+                                if (prec <= 0) | (word_len(w, 4) <= 0) { ok = 0 }
+                                if ok == 1 {
+                                    int_buf_push(g_op_tok, tid)
+                                    int_buf_push(g_op_prec, prec)
+                                    int_buf_push(g_op_assoc, assoc)
+                                    int_buf_push(g_op_label, word_start(w, 4))
+                                    int_buf_push(g_op_label, word_len(w, 4))
+                                }
+                            }
+                        } else {
+                            ok = 0
+                        }
+                    } else {
+                        ok = 0
+                    }
+                }
+            }
+        }
+    }
+    int_buf_free(w)
+    if ok == 0 {
+        var sb = str_builder_new()
+        str_builder_append(sb, "grammar: unknown or malformed directive: ")
+        str_builder_append(sb, line)
+        g_error = str_builder_to_str(sb)
+        str_builder_free(sb)
+        return 0
+    }
+    return 1
+}
+
+func validate_grammar(): int {
+    if g_skip_ws == 0 {
+        g_error = "grammar: missing skip ws"
+        return 0
+    }
+    if g_start_len <= 0 {
+        g_error = "grammar: missing start"
+        return 0
+    }
+    if g_prod_int == 0 {
+        g_error = "grammar: missing integer production"
+        return 0
+    }
+    if g_prod_paren == 0 {
+        g_error = "grammar: missing paren production"
+        return 0
+    }
+    if g_prod_infix == 0 {
+        g_error = "grammar: missing infix production"
+        return 0
+    }
+    if (g_int_token < 0) | (g_lparen_token < 0) | (g_rparen_token < 0) {
+        g_error = "grammar: production references unknown token"
+        return 0
+    }
+    if int_buf_len(g_op_tok) == 0 {
+        g_error = "grammar: no operator rules"
+        return 0
+    }
+    return 1
+}
+
+func load_grammar(path: str): int {
+    var src = read_file(path)
+    if str_len(src) == 0 {
+        g_error = "grammar: cannot read grammar file"
+        return 0
+    }
+    g_grammar = src
+    var n = str_len(src)
+    var i = 0
+    while i < n {
+        var j = i
+        while (j < n) & (str_byte(src, j) != 10) { j = j + 1 }
+        if parse_line(str_slice(src, i, j - i), i) == 0 { return 0 }
+        i = j + 1
+    }
+    return validate_grammar()
+}
+
+func init_state(): int {
+    g_lex_start = int_buf_new()
+    g_lex_pat = int_buf_new()
+    g_lex_lit = int_buf_new()
+    g_op_tok = int_buf_new()
+    g_op_prec = int_buf_new()
+    g_op_assoc = int_buf_new()
+    g_op_label = int_buf_new()
+    g_tok_kind = int_buf_new()
+    g_tok_start = int_buf_new()
+    g_tok_len = int_buf_new()
+    g_ast_kind = int_buf_new()
+    g_ast_value = int_buf_new()
+    g_ast_label_start = int_buf_new()
+    g_ast_label_len = int_buf_new()
+    g_ast_left = int_buf_new()
+    g_ast_right = int_buf_new()
+    return 1
+}
+
+func tokenize(src: str): int {
+    g_tok_kind = int_buf_new()
+    g_tok_start = int_buf_new()
+    g_tok_len = int_buf_new()
+    var n = str_len(src)
+    var i = 0
+    while i < n {
+        var c = str_byte(src, i)
+        if (g_skip_ws == 1) & (is_space_byte(c) == 1) {
+            i = i + 1
+        } else {
+            var best = 0 - 1
+            var blen = 0
+            var k = 0
+            var count = int_buf_len(g_lex_pat)
+            while k < count {
+                var pat = int_buf_get(g_lex_pat, k)
+                var m = 0
+                if pat == 1 {
+                    m = scan_digits(src, n, i)
+                } else {
+                    m = match_literal_at(src, n, i, int_buf_get(g_lex_lit, k * 2), int_buf_get(g_lex_lit, k * 2 + 1))
+                }
+                if m > blen {
+                    best = k
+                    blen = m
+                }
+                k = k + 1
+            }
+            if best < 0 {
+                g_error = "lex: unexpected character"
+                return 0
+            }
+            int_buf_push(g_tok_kind, best)
+            int_buf_push(g_tok_start, i)
+            int_buf_push(g_tok_len, blen)
+            i = i + blen
+        }
+    }
+    int_buf_push(g_tok_kind, 0 - 1)
+    int_buf_push(g_tok_start, n)
+    int_buf_push(g_tok_len, 0)
+    g_pos = 0
+    return 1
+}
+
+func peek_kind(): int {
+    return int_buf_get(g_tok_kind, g_pos)
+}
+
+func advance(): int {
+    g_pos = g_pos + 1
+    return 0
+}
+
+func token_text(): str {
+    return str_slice(g_input, int_buf_get(g_tok_start, g_pos), int_buf_get(g_tok_len, g_pos))
+}
+
+func find_op(kind: int): int {
+    var i = 0
+    var n = int_buf_len(g_op_tok)
+    while i < n {
+        if int_buf_get(g_op_tok, i) == kind { return i }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+func new_leaf(value: int): int {
+    var idx = int_buf_len(g_ast_kind)
+    int_buf_push(g_ast_kind, 0)
+    int_buf_push(g_ast_value, value)
+    int_buf_push(g_ast_label_start, 0)
+    int_buf_push(g_ast_label_len, 0)
+    int_buf_push(g_ast_left, 0 - 1)
+    int_buf_push(g_ast_right, 0 - 1)
+    return idx
+}
+
+func new_binary(op: int, left: int, right: int): int {
+    var idx = int_buf_len(g_ast_kind)
+    int_buf_push(g_ast_kind, 1)
+    int_buf_push(g_ast_value, 0)
+    int_buf_push(g_ast_label_start, int_buf_get(g_op_label, op * 2))
+    int_buf_push(g_ast_label_len, int_buf_get(g_op_label, op * 2 + 1))
+    int_buf_push(g_ast_left, left)
+    int_buf_push(g_ast_right, right)
+    return idx
+}
+
+func parse_primary(): int {
+    var kind = peek_kind()
+    if kind == g_int_token {
+        var node = new_leaf(str_to_int(token_text()))
+        advance()
+        return node
+    }
+    if kind == g_lparen_token {
+        advance()
+        var inner = parse_expr(0)
+        if inner < 0 { return 0 - 1 }
+        if peek_kind() != g_rparen_token {
+            g_error = "parse: expected )"
+            return 0 - 1
+        }
+        advance()
+        return inner
+    }
+    g_error = "parse: expected expression"
+    return 0 - 1
+}
+
+func parse_expr(min_prec: int): int {
+    var left = parse_primary()
+    if left < 0 { return 0 - 1 }
+    var done = 0
+    while done == 0 {
+        var op = find_op(peek_kind())
+        if op < 0 {
+            done = 1
+        } else {
+            var prec = int_buf_get(g_op_prec, op)
+            if prec < min_prec {
+                done = 1
+            } else {
+                advance()
+                var next_min = prec
+                if int_buf_get(g_op_assoc, op) == 0 { next_min = prec + 1 }
+                var right = parse_expr(next_min)
+                if right < 0 { return 0 - 1 }
+                left = new_binary(op, left, right)
+            }
+        }
+    }
+    return left
+}
+
+func sexpr_node(node: int, out: int): int {
+    var kind = int_buf_get(g_ast_kind, node)
+    if kind == 0 {
+        str_builder_append(out, int_to_str(int_buf_get(g_ast_value, node)))
+        return 1
+    }
+    str_builder_append(out, "(")
+    str_builder_append(out, str_slice(g_grammar, int_buf_get(g_ast_label_start, node), int_buf_get(g_ast_label_len, node)))
+    str_builder_append(out, " ")
+    sexpr_node(int_buf_get(g_ast_left, node), out)
+    str_builder_append(out, " ")
+    sexpr_node(int_buf_get(g_ast_right, node), out)
+    str_builder_append(out, ")")
+    return 1
+}
+
+func eval_node(node: int): int {
+    if g_failed == 1 { return 0 }
+    var kind = int_buf_get(g_ast_kind, node)
+    if kind == 0 { return int_buf_get(g_ast_value, node) }
+    var a = eval_node(int_buf_get(g_ast_left, node))
+    var b = eval_node(int_buf_get(g_ast_right, node))
+    if g_failed == 1 { return 0 }
+    var label = str_slice(g_grammar, int_buf_get(g_ast_label_start, node), int_buf_get(g_ast_label_len, node))
+    if str_eq(label, "add") == 1 { return a + b }
+    if str_eq(label, "sub") == 1 { return a - b }
+    if str_eq(label, "mul") == 1 { return a * b }
+    if str_eq(label, "div") == 1 {
+        if b == 0 {
+            g_failed = 1
+            g_error = "eval: division by zero"
+            return 0
+        }
+        return a / b
+    }
+    g_failed = 1
+    g_error = "eval: unknown operator label"
+    return 0
+}
+
+func report_error(): int {
+    stderr("grammar: ")
+    stderr(g_error)
+    stderr("\n")
+    return 1
+}
+
+func main(): int {
+    init_state()
+    if host_argc() < 2 {
+        stderr("usage: grammar_repl <grammar.grammar> [expression]\n")
+        return 2
+    }
+    if load_grammar(host_argv(1)) == 0 { return report_error() }
+    var input = ""
+    if host_argc() > 2 {
+        input = host_argv(2)
+    } else {
+        input = read_file("/dev/stdin")
+    }
+    g_input = input
+    if tokenize(input) == 0 { return report_error() }
+    var root = parse_expr(0)
+    if root < 0 { return report_error() }
+    if peek_kind() != (0 - 1) {
+        g_error = "parse: trailing tokens"
+        return report_error()
+    }
+    var out = str_builder_new()
+    sexpr_node(root, out)
+    print_str(str_builder_to_str(out))
+    print_str("\n")
+    str_builder_free(out)
+    var value = eval_node(root)
+    if g_failed == 1 { return report_error() }
+    print_str("value: ")
+    print_str(int_to_str(value))
+    print_str("\n")
+    return 0
+}
