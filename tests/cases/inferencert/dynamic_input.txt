@@ -1,0 +1,4 @@
+input x 4
+output y
+const b 4 2 2 2 2
+node Add x b -> y

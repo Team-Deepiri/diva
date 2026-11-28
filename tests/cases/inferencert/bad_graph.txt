@@ -1,0 +1,4 @@
+output y
+const a 3 1 2 3
+const b 2 4 5
+node Add a b -> y

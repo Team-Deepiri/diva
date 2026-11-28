@@ -1,0 +1,15 @@
+import "std/infer.diva"
+
+func main(): int {
+    var m = model_load("tests/cases/inferencert/two_nodes.txt")
+    if m == 0 { return 1 }
+    var outputs = model_run(m, 0)
+    if outputs == 0 {
+        model_free(m)
+        return 1
+    }
+    model_print_outputs(m, outputs)
+    model_free_outputs(outputs)
+    model_free(m)
+    return 0
+}
