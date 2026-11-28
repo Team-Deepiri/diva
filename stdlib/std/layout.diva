@@ -1,0 +1,92 @@
+// Runtime tagged-value layout candidates (issue #31).
+// Every encoding occupies one 64-bit machine word (Diva `int`).
+// NaN boxing here is a bit-layout helper only: Diva has no float representation
+// or IEEE-754 conversion, so no word is ever reinterpreted as a double.
+
+const TAG48_SHIFT = 48
+const NAN_TAG_SHIFT = 47
+const NAN_TAG_MASK = 15
+const SLOT_TAG_SHIFT = 52
+const SLOT_TAG_MASK = 4095
+
+func tag48_pack(tag: int, payload: int): int {
+    return (tag << TAG48_SHIFT) | (payload & 281474976710655)
+}
+
+func tag48_tag(word: int): int {
+    return (word >> TAG48_SHIFT) & 65535
+}
+
+func tag48_payload(word: int): int {
+    return word & 281474976710655
+}
+
+func tag48_roundtrip(tag: int, payload: int): int {
+    var word = tag48_pack(tag, payload)
+    var ok = 1
+    if tag48_tag(word) != tag {
+        ok = 0
+    }
+    if tag48_payload(word) != payload {
+        ok = 0
+    }
+    return ok
+}
+
+func nanbox_pack(tag: int, payload: int): int {
+    return 9221120237041090560 | (tag << NAN_TAG_SHIFT) | (payload & 140737488355327)
+}
+
+func nanbox_is_box(word: int): int {
+    if (word & 9221120237041090560) == 9221120237041090560 {
+        return 1
+    }
+    return 0
+}
+
+func nanbox_tag(word: int): int {
+    return (word >> NAN_TAG_SHIFT) & NAN_TAG_MASK
+}
+
+func nanbox_payload(word: int): int {
+    return word & 140737488355327
+}
+
+func nanbox_roundtrip(tag: int, payload: int): int {
+    var word = nanbox_pack(tag, payload)
+    var ok = 1
+    if nanbox_is_box(word) != 1 {
+        ok = 0
+    }
+    if nanbox_tag(word) != tag {
+        ok = 0
+    }
+    if nanbox_payload(word) != payload {
+        ok = 0
+    }
+    return ok
+}
+
+func slot_pack(type_tag: int, index: int): int {
+    return (type_tag << SLOT_TAG_SHIFT) | (index & 4503599627370495)
+}
+
+func slot_tag(word: int): int {
+    return (word >> SLOT_TAG_SHIFT) & SLOT_TAG_MASK
+}
+
+func slot_index(word: int): int {
+    return word & 4503599627370495
+}
+
+func slot_roundtrip(type_tag: int, index: int): int {
+    var word = slot_pack(type_tag, index)
+    var ok = 1
+    if slot_tag(word) != type_tag {
+        ok = 0
+    }
+    if slot_index(word) != index {
+        ok = 0
+    }
+    return ok
+}
