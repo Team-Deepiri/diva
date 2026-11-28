@@ -1,6 +1,8 @@
-/* Pure ELF str_builder_new — stable handle (table index). NO ret. */
+/* Pure ELF str_builder_new — stable handle (table index). NO ret.
+   HT_BYTES includes one flag page at HT_BASE+0x800000, shared with the
+   one-time STRA_READY / ASTA_READY probes used by to_str and int_vec_new. */
 .equ HT_BASE, 0x500000000000
-.equ HT_BYTES, 0x800000
+.equ HT_BYTES, 0x801000
 .equ HT_MAX, 1048575
 .equ INIT_BYTES, 0x1000
 .equ MAP_PRIVATE_ANON_FIXED_NR, 0x100032
