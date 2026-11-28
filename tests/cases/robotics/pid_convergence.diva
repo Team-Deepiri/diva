@@ -1,0 +1,50 @@
+// PID convergence against a plant that integrates controller output.
+import "std/robotics.diva"
+
+func abs_int(v: int): int {
+    if v < 0 {
+        return 0 - v
+    }
+    return v
+}
+
+func main(): int {
+    var c = controller_init(40, 1)
+    if c == 0 {
+        return 1
+    }
+    var plant = 0
+    var prev_err = 40
+    var i = 0
+    var ok = 1
+    while i < 6 {
+        var measured = plant
+        var out = controller_update(c, measured)
+        if controller_measured(c) != measured {
+            ok = 0
+        }
+        if controller_output(c) != out {
+            ok = 0
+        }
+        plant = plant + out
+        var err = abs_int(40 - plant)
+        if i > 0 {
+            if err >= prev_err {
+                ok = 0
+            }
+        }
+        prev_err = err
+        i = i + 1
+    }
+    if plant != 40 {
+        ok = 0
+    }
+    if controller_integral(c) != 16 {
+        ok = 0
+    }
+    controller_free(c)
+    if ok == 0 {
+        return 1
+    }
+    return 0
+}

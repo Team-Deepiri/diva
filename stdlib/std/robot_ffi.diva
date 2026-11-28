@@ -1,0 +1,9 @@
+// Hardware FFI contract for robotics sensor/actuator backends (Issue #132).
+//
+// This module is contract-only: it is NOT imported by the simulation stdlib or
+// tests, because the self-hosted pure-ELF build has no backend symbol for these
+// externs. A target hardware build imports this module and links a backend that
+// implements both calls. ARM64 real-time execution and DMA are deferred.
+
+extern func robot_sensor_read(id: int): int
+extern func robot_actuator_write(id: int, value: int): int

@@ -1,0 +1,26 @@
+// The FFI contract is exposed as inspectable data in simulation builds.
+import "std/host.diva"
+import "std/robot_hw.diva"
+
+func main(): int {
+    var ok = 1
+    if robot_ffi_contract_count() != 2 {
+        ok = 0
+    }
+    if str_eq(robot_ffi_read_name(), "robot_sensor_read") != 1 {
+        ok = 0
+    }
+    if str_eq(robot_ffi_write_name(), "robot_actuator_write") != 1 {
+        ok = 0
+    }
+    if str_eq(robot_ffi_read_signature(), "(id: int): int") != 1 {
+        ok = 0
+    }
+    if str_eq(robot_ffi_write_signature(), "(id: int, value: int): int") != 1 {
+        ok = 0
+    }
+    if ok == 0 {
+        return 1
+    }
+    return 0
+}

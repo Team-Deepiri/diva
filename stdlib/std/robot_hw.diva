@@ -1,0 +1,106 @@
+// Robotics hardware abstraction (Issue #132).
+//
+// The host FFI contract is kept as data here because the self-hosted pure-ELF
+// build (DIVA_NO_EXTERNAL=1) rejects externs with no linked backend. The
+// literal `extern func` declarations live in std/robot_ffi.diva for a hardware
+// build; simulation builds use the deterministic table below instead.
+//
+// Real ARM64 hardware (real-time deadline scheduling, DMA, and binding the
+// externs to a device backend) is deferred — see docs/robotics.md.
+
+import "std/mem.diva"
+
+struct RobotFfiDecl {
+    var name: str
+    var signature: str
+}
+
+func robot_ffi_read_name(): str {
+    return "robot_sensor_read"
+}
+
+func robot_ffi_write_name(): str {
+    return "robot_actuator_write"
+}
+
+func robot_ffi_read_signature(): str {
+    return "(id: int): int"
+}
+
+func robot_ffi_write_signature(): str {
+    return "(id: int, value: int): int"
+}
+
+func robot_ffi_contract_count(): int {
+    return 2
+}
+
+var robot_sim_channels = 0
+
+func robot_hw_sim_init(): int {
+    if robot_sim_channels != 0 {
+        return robot_sim_channels
+    }
+    var table = mem_alloc(128)
+    if table == 0 {
+        return 0
+    }
+    var i = 0
+    while i < 16 {
+        mem_set(table, i, 0)
+        i = i + 1
+    }
+    robot_sim_channels = table
+    return table
+}
+
+func robot_hw_sim_valid(id: int): int {
+    if (id < 0) | (id >= 16) {
+        return 0
+    }
+    return 1
+}
+
+func robot_hw_sim_read(id: int): int {
+    var table = robot_hw_sim_init()
+    if table == 0 {
+        return 0
+    }
+    if robot_hw_sim_valid(id) == 0 {
+        return 0
+    }
+    return mem_get(table, id)
+}
+
+func robot_hw_sim_write(id: int, value: int): int {
+    var table = robot_hw_sim_init()
+    if table == 0 {
+        return 0 - 1
+    }
+    if robot_hw_sim_valid(id) == 0 {
+        return 0 - 1
+    }
+    mem_set(table, id, value)
+    return value
+}
+
+func robot_hw_sim_reset(): int {
+    var table = robot_hw_sim_init()
+    if table == 0 {
+        return 0 - 1
+    }
+    var i = 0
+    while i < 16 {
+        mem_set(table, i, 0)
+        i = i + 1
+    }
+    return 0
+}
+
+func robot_hw_sim_free(): int {
+    if robot_sim_channels != 0 {
+        mem_free(robot_sim_channels)
+        robot_sim_channels = 0
+    }
+    return 0
+}

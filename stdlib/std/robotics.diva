@@ -1,0 +1,156 @@
+// Integer fixed-point PID controller and actuator abstraction (Issue #132).
+//
+// `Controller` declares the six-word state record. The public API carries that
+// state as an opaque handle (a mem block laid out exactly like `Controller`)
+// because struct-by-reference writes and struct returns are not lowered by the
+// current compiler. See docs/robotics.md for the contract and deferred work.
+
+import "std/mem.diva"
+import "std/robot_hw.diva"
+
+// Gains use a denominator of 16: KP=8 -> 0.5, KI=1 -> 0.0625, KD=1 -> 0.0625.
+var ROBOT_FP_ONE = 16
+var ROBOT_KP = 8
+var ROBOT_KI = 1
+var ROBOT_KD = 1
+var ROBOT_I_LIMIT = 16
+
+// Field indices match the Controller declaration order.
+var ROBOT_C_TARGET = 0
+var ROBOT_C_MEASURED = 1
+var ROBOT_C_OUTPUT = 2
+var ROBOT_C_INTEGRAL = 3
+var ROBOT_C_PREV_ERROR = 4
+var ROBOT_C_DT = 5
+
+struct Controller {
+    var target: int
+    var measured: int
+    var output: int
+    var integral: int
+    var previous_error: int
+    var dt: int
+}
+
+func controller_init(target: int, dt: int): int {
+    var step = dt
+    if step <= 0 {
+        step = 1
+    }
+    var c = mem_alloc(48)
+    if c == 0 {
+        return 0
+    }
+    mem_set(c, ROBOT_C_TARGET, target)
+    mem_set(c, ROBOT_C_MEASURED, 0)
+    mem_set(c, ROBOT_C_OUTPUT, 0)
+    mem_set(c, ROBOT_C_INTEGRAL, 0)
+    mem_set(c, ROBOT_C_PREV_ERROR, 0)
+    mem_set(c, ROBOT_C_DT, step)
+    return c
+}
+
+func controller_update(c: int, measured: int): int {
+    if c == 0 {
+        return 0
+    }
+    var target = mem_get(c, ROBOT_C_TARGET)
+    var step = mem_get(c, ROBOT_C_DT)
+    if step <= 0 {
+        step = 1
+    }
+    var error = target - measured
+    var integral = mem_get(c, ROBOT_C_INTEGRAL) + error * step
+    if integral > ROBOT_I_LIMIT {
+        integral = ROBOT_I_LIMIT
+    }
+    if integral < (0 - ROBOT_I_LIMIT) {
+        integral = 0 - ROBOT_I_LIMIT
+    }
+    var derivative = (error - mem_get(c, ROBOT_C_PREV_ERROR)) / step
+    var output = (ROBOT_KP * error + ROBOT_KI * integral + ROBOT_KD * derivative) / ROBOT_FP_ONE
+    mem_set(c, ROBOT_C_MEASURED, measured)
+    mem_set(c, ROBOT_C_OUTPUT, output)
+    mem_set(c, ROBOT_C_INTEGRAL, integral)
+    mem_set(c, ROBOT_C_PREV_ERROR, error)
+    return output
+}
+
+func controller_reset(c: int): int {
+    if c == 0 {
+        return 0
+    }
+    mem_set(c, ROBOT_C_MEASURED, 0)
+    mem_set(c, ROBOT_C_OUTPUT, 0)
+    mem_set(c, ROBOT_C_INTEGRAL, 0)
+    mem_set(c, ROBOT_C_PREV_ERROR, 0)
+    return 0
+}
+
+func controller_target(c: int): int {
+    if c == 0 {
+        return 0
+    }
+    return mem_get(c, ROBOT_C_TARGET)
+}
+
+func controller_measured(c: int): int {
+    if c == 0 {
+        return 0
+    }
+    return mem_get(c, ROBOT_C_MEASURED)
+}
+
+func controller_output(c: int): int {
+    if c == 0 {
+        return 0
+    }
+    return mem_get(c, ROBOT_C_OUTPUT)
+}
+
+func controller_integral(c: int): int {
+    if c == 0 {
+        return 0
+    }
+    return mem_get(c, ROBOT_C_INTEGRAL)
+}
+
+func controller_previous_error(c: int): int {
+    if c == 0 {
+        return 0
+    }
+    return mem_get(c, ROBOT_C_PREV_ERROR)
+}
+
+func controller_dt(c: int): int {
+    if c == 0 {
+        return 0
+    }
+    return mem_get(c, ROBOT_C_DT)
+}
+
+func controller_error(c: int): int {
+    if c == 0 {
+        return 0
+    }
+    return controller_target(c) - controller_measured(c)
+}
+
+func controller_free(c: int): int {
+    if c == 0 {
+        return 0
+    }
+    return mem_free(c)
+}
+
+// Sensor/actuator abstraction. These wrappers are backed by the deterministic
+// simulation table in std/robot_hw.diva. A hardware build can bind the extern
+// FFI contract in std/robot_ffi.diva instead; that backend is deferred (no
+// ARM64 claim here).
+func sensor_read(id: int): int {
+    return robot_hw_sim_read(id)
+}
+
+func actuator_write(id: int, value: int): int {
+    return robot_hw_sim_write(id, value)
+}
