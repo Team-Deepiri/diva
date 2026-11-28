@@ -1,0 +1,194 @@
+// Issue #31: measured comparison of three 64-bit tagged-value layouts.
+// Workload per layout: 1M pack/unpack/store/load operations with 16 reused
+// slots. The slot layout stores descriptors at 64-byte strides to model
+// cache-line padding; no codegen change is implied by that model.
+
+import "std/io.diva"
+import "std/fmt.diva"
+import "std/mem.diva"
+import "std/time.diva"
+import "std/layout.diva"
+
+const ITER = 1000000
+const RING_SLOTS = 16
+const PAD_WORDS = 8
+
+var g_last_ns = 0
+
+func ops_per_sec(ns: int): int {
+    if ns <= 0 {
+        return 0
+    }
+    return ITER * 1000000000 / ns
+}
+
+func emit_line(name: str, ns: int, checksum: int): void {
+    var line = "BENCH layout="
+    line = concat(line, name)
+    line = concat(line, " ops=")
+    line = concat(line, itoa(ITER))
+    line = concat(line, " ns=")
+    line = concat(line, itoa(ns))
+    line = concat(line, " ops_per_s=")
+    line = concat(line, itoa(ops_per_sec(ns)))
+    line = concat(line, " checksum=")
+    line = concat(line, itoa(checksum))
+    print_str(line)
+    print_str("\n")
+}
+
+func check_roundtrips(): int {
+    var ok = 1
+    var max_payload = 281474976710655
+    var max_nan_payload = 140737488355327
+    var max_slot = 4503599627370495
+    if tag48_roundtrip(0, 0) != 1 {
+        ok = 0
+    }
+    if tag48_roundtrip(1, 1) != 1 {
+        ok = 0
+    }
+    if tag48_roundtrip(4, max_payload) != 1 {
+        ok = 0
+    }
+    if nanbox_roundtrip(1, 0) != 1 {
+        ok = 0
+    }
+    if nanbox_roundtrip(3, 42) != 1 {
+        ok = 0
+    }
+    if nanbox_roundtrip(4, max_nan_payload) != 1 {
+        ok = 0
+    }
+    if slot_roundtrip(1, 0) != 1 {
+        ok = 0
+    }
+    if slot_roundtrip(2, 12345) != 1 {
+        ok = 0
+    }
+    if slot_roundtrip(4, max_slot) != 1 {
+        ok = 0
+    }
+    return ok
+}
+
+func bench_tag48(): int {
+    var max_payload = 281474976710655
+    var base = mem_alloc(RING_SLOTS * 8)
+    if base == 0 {
+        return 0
+    }
+    var sum = 0
+    var start = now_ns()
+    var i = 0
+    while i < ITER {
+        var slot = i & (RING_SLOTS - 1)
+        var tag = (slot & 3) + 1
+        var payload = (i * 37) & max_payload
+        var word = tag48_pack(tag, payload)
+        mem_set(base, slot, word)
+        var loaded = mem_get(base, slot)
+        sum = sum + tag48_tag(loaded) + tag48_payload(loaded)
+        i = i + 1
+    }
+    g_last_ns = now_ns() - start
+    mem_free(base)
+    return sum
+}
+
+func bench_nanbox(): int {
+    var max_payload = 140737488355327
+    var base = mem_alloc(RING_SLOTS * 8)
+    if base == 0 {
+        return 0
+    }
+    var sum = 0
+    var start = now_ns()
+    var i = 0
+    while i < ITER {
+        var slot = i & (RING_SLOTS - 1)
+        var tag = (slot & 3) + 1
+        var payload = (i * 37) & max_payload
+        var word = nanbox_pack(tag, payload)
+        mem_set(base, slot, word)
+        var loaded = mem_get(base, slot)
+        sum = sum + nanbox_is_box(loaded) + nanbox_tag(loaded) + nanbox_payload(loaded)
+        i = i + 1
+    }
+    g_last_ns = now_ns() - start
+    mem_free(base)
+    return sum
+}
+
+func bench_slot(): int {
+    var base = mem_alloc(RING_SLOTS * PAD_WORDS * 8)
+    if base == 0 {
+        return 0
+    }
+    var sum = 0
+    var start = now_ns()
+    var i = 0
+    while i < ITER {
+        var slot = i & (RING_SLOTS - 1)
+        var tag = (slot & 3) + 1
+        var word = slot_pack(tag, slot)
+        var addr = base + slot * PAD_WORDS * 8
+        mem_set(addr, 0, word)
+        var loaded = mem_get(addr, 0)
+        sum = sum + slot_tag(loaded) + slot_index(loaded)
+        i = i + 1
+    }
+    g_last_ns = now_ns() - start
+    mem_free(base)
+    return sum
+}
+
+func main(): int {
+    if check_roundtrips() != 1 {
+        print_str("ROUNDTRIP failed\n")
+        return 1
+    }
+    print_str("ROUNDTRIP high=ok nan=ok slot=ok\n")
+
+    var sum_high = bench_tag48()
+    var ns_high = g_last_ns
+    var sum_nan = bench_nanbox()
+    var ns_nan = g_last_ns
+    var sum_slot = bench_slot()
+    var ns_slot = g_last_ns
+
+    emit_line("tag_high", ns_high, sum_high)
+    emit_line("nan_box", ns_nan, sum_nan)
+    emit_line("slot_index", ns_slot, sum_slot)
+
+    var best_layout = "tag_high"
+    var best_ns = ns_high
+    if ns_nan < best_ns {
+        best_ns = ns_nan
+        best_layout = "nan_box"
+    }
+    if ns_slot < best_ns {
+        best_ns = ns_slot
+        best_layout = "slot_index"
+    }
+
+    var summary = "SUMMARY best="
+    summary = concat(summary, best_layout)
+    summary = concat(summary, " ns=")
+    summary = concat(summary, itoa(best_ns))
+    summary = concat(summary, " ops=")
+    summary = concat(summary, itoa(ITER))
+    print_str(summary)
+    print_str("\n")
+
+    if sum_high == 0 {
+        return 2
+    }
+    if sum_nan == 0 {
+        return 3
+    }
+    if sum_slot == 0 {
+        return 4
+    }
+    return 0
+}
