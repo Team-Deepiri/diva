@@ -295,6 +295,65 @@ jobs:
       - name: Run AD gate (builds driver from seed)
         run: sh tests/ad.sh
 
+  linalg-gpu:
+    name: tensor Linalg + GPU kernels (#120, #117)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Linalg gate (builds driver from seed)
+        run: bash tests/linalg.sh
+      - name: Run GPU kernel gate (builds driver from seed)
+        run: sh tests/gpu.sh
+
+  onnx-inferencert:
+    name: ONNX importer + inference runtime (#122, #134)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run ONNX gate (builds driver from seed)
+        run: sh tests/onnx.sh
+      - name: Run inference runtime gate (builds driver from seed)
+        run: bash tests/inferencert.sh
+
+  stdlib-http:
+    name: standard library + HTTP server (#127, #126)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run stdlib gate (builds driver from seed)
+        run: sh tests/stdlib.sh
+      - name: Run HTTP gate (builds driver from seed)
+        run: bash tests/http.sh
+
+  tensorlib-sensor-robotics:
+    name: tensor library + sensor + robotics (#130, #133, #132)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run tensor library gate (builds driver from seed)
+        run: bash tests/tensorlib.sh
+      - name: Run sensor pipeline gate (builds driver from seed)
+        run: bash tests/sensor.sh
+      - name: Run robotics gate (builds driver from seed)
+        run: sh tests/robotics.sh
+
+  research-spikes:
+    name: runtime layouts + grammar-as-data + micro-opt (#31, #240, #16)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run runtime layout gate (builds driver from seed)
+        run: sh tests/layouts.sh
+      - name: Run grammar-as-data gate (builds driver from seed)
+        run: sh tests/grammar.sh
+      - name: Run micro-opt gate (builds driver from seed)
+        run: sh tests/microopt.sh
+
   selfhost-consistency:
     name: selfhost consistency (stage2 = stage3)
     runs-on: ubuntu-latest

@@ -633,6 +633,33 @@ func main(): int {
   see `docs/mlir-architecture.md`.
 - **Forward-mode AD (Issue #121):** `Dual` builtins, `#[differentiate]`, and
   `diva grad`; see `docs/autodiff.md`.
+- **GPU kernels (Issue #117):** `kernel func` / `#[kernel]` with `launch`,
+  `thread_idx()` and `block_idx()`; serial CPU fallback today. See
+  `docs/gpu-kernels.md`.
+- **Tensor op lowering (Issue #120):** `tensor_add`, `tensor_dot` and
+  `tensor_matmul` with Linalg emission in `diva emit-mlir`; see
+  `docs/linalg-lowering.md`.
+- **ONNX import (Issue #122):** `onnx-check`, `onnx-run` and `onnx-mlir` for
+  text-format graphs; see `docs/onnx-import.md`.
+- **Inference runtime (Issue #134):** `std/infer` and `diva infer` execute the
+  supported ONNX subset without Python; see `docs/inference-runtime.md`.
+- **HTTP server (Issue #126):** `std/net` socket FFI and `std/http` request
+  parsing/response building; see `docs/http-server.md`.
+- **Standard library growth (Issue #127):** `std/sync`, `std/time`, `std/fs`,
+  `std/process` and `std/fmt`; see `docs/stdlib.md`.
+- **Tensor library (Issue #130):** `std/tensor` with zeros/eye/transpose/
+  elementwise/matmul/reductions and a `vec4` elementwise path; see
+  `docs/tensor-library.md`.
+- **Robotics controller (Issue #132):** `std/robotics` fixed-point PID with
+  simulated sensor/actuator FFI; see `docs/robotics.md`.
+- **Sensor pipeline (Issue #133):** `std/sensor` zero-copy frame descriptors
+  with ring buffers and filters; see `docs/sensor-pipeline.md`.
+- **Runtime layout research (Issue #31):** tagged-value layout benchmark and
+  recommendation; see `docs/runtime-layouts.md`.
+- **Grammar-as-data spike (Issue #240):** table-driven tokenizer/precedence
+  parser from plaintext grammars; see `docs/grammar-as-data.md`.
+- **Micro-optimization (Issue #16):** one-time HT flag-page probes with
+  measured loop improvements; see `docs/microopt-16.md`.
 - explicit generic functions with call-site type arguments like `identity[int](7)`
 - class declarations with methods
 - `enum` declarations with unit and single-payload variants, bare-name and
