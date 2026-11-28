@@ -1,0 +1,33 @@
+// Fixed-iteration robotics control loop against a simulated plant (Issue #132).
+// The plant integrates the controller output; no hardware or ARM64 claim.
+
+import "std/io.diva"
+import "std/robotics.diva"
+import "std/robot_hw.diva"
+
+func abs_int(v: int): int {
+    if v < 0 {
+        return 0 - v
+    }
+    return v
+}
+
+func main(): int {
+    var c = controller_init(40, 1)
+    if c == 0 {
+        return 1
+    }
+    var plant = 0
+    var i = 0
+    while i < 8 {
+        var out = controller_update(c, plant)
+        plant = plant + out
+        actuator_write(1, plant)
+        print_int(plant)
+        print_int(abs_int(40 - plant))
+        i = i + 1
+    }
+    controller_free(c)
+    robot_hw_sim_free()
+    return 0
+}

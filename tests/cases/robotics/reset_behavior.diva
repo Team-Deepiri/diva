@@ -1,0 +1,56 @@
+// Reset clears accumulator/derivative state but keeps target and dt.
+import "std/robotics.diva"
+
+func main(): int {
+    var c = controller_init(40, 1)
+    if c == 0 {
+        return 1
+    }
+    var ok = 1
+    var first = controller_update(c, 0)
+    var second = controller_update(c, 23)
+    if first != 23 {
+        ok = 0
+    }
+    if second != 8 {
+        ok = 0
+    }
+    if controller_integral(c) != 16 {
+        ok = 0
+    }
+    if controller_previous_error(c) != 17 {
+        ok = 0
+    }
+    controller_reset(c)
+    if controller_target(c) != 40 {
+        ok = 0
+    }
+    if controller_dt(c) != 1 {
+        ok = 0
+    }
+    if controller_measured(c) != 0 {
+        ok = 0
+    }
+    if controller_output(c) != 0 {
+        ok = 0
+    }
+    if controller_integral(c) != 0 {
+        ok = 0
+    }
+    if controller_previous_error(c) != 0 {
+        ok = 0
+    }
+    var at_target = controller_update(c, 40)
+    if at_target != 0 {
+        ok = 0
+    }
+    var fresh = controller_update(c, 0)
+    if fresh != first {
+        ok = 0
+    }
+    controller_free(c)
+    if ok == 0 {
+        return 1
+    }
+    return 0
+}
